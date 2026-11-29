@@ -43,8 +43,11 @@ data class LedgerEntry(
     val accuracy: Float = 0f,
     /** 地址（反查得到的，可能空白） */
     val place: String = "",
+    /** 收據照片（CardPhotos 以 "r_<id>" 為 key，這裡存各張的編號） */
+    val receipts: List<String> = emptyList(),
 ) {
     val hasLocation: Boolean get() = lat != null && lng != null
+    val receiptKey: String get() = "r_$id"
 
     val isAuto: Boolean get() = source == "auto"
     val isRecurring: Boolean get() = source == "recurring"
@@ -61,6 +64,7 @@ data class LedgerEntry(
         .put("id", id).put("time", time).put("amount", amount).put("merchant", merchant)
         .put("category", category).put("method", method).put("note", note).put("source", source).put("key", key)
         .put("type", type).put("account", account).put("toAccount", toAccount)
+        .apply { if (receipts.isNotEmpty()) put("receipts", JSONArray(receipts)) }
         .apply {
             if (lat != null && lng != null) {
                 put("lat", lat).put("lng", lng).put("accuracy", accuracy.toDouble()).put("place", place)
@@ -85,6 +89,7 @@ data class LedgerEntry(
             lng = if (o.has("lng")) o.optDouble("lng") else null,
             accuracy = o.optDouble("accuracy", 0.0).toFloat(),
             place = o.optString("place"),
+            receipts = o.optJSONArray("receipts")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() } } ?: emptyList(),
         )
     }
 }
@@ -96,11 +101,16 @@ data class Account(
     val type: String = "cash",
     val initial: Double = 0.0,
     val emoji: String = "💵",
+    /** 信用卡結帳日（0 = 未設定） */
+    val closingDay: Int = 0,
+    /** 信用卡繳款截止日（0 = 未設定） */
+    val dueDay: Int = 0,
 ) {
     val isCredit: Boolean get() = type == "credit"
+    val hasCycle: Boolean get() = isCredit && closingDay in 1..31
 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("type", type)
-        .put("initial", initial).put("emoji", emoji)
+        .put("initial", initial).put("emoji", emoji).put("closingDay", closingDay).put("dueDay", dueDay)
 
     companion object {
         val typeLabels = linkedMapOf(
@@ -118,6 +128,8 @@ data class Account(
             type = o.optString("type", "cash"),
             initial = o.optDouble("initial", 0.0),
             emoji = o.optString("emoji").ifBlank { typeEmoji[o.optString("type", "cash")] ?: "💵" },
+            closingDay = o.optInt("closingDay", 0).coerceIn(0, 31),
+            dueDay = o.optInt("dueDay", 0).coerceIn(0, 31),
         )
     }
 }
@@ -256,10 +268,22 @@ data class Recurring(
     /** 最後一次已處理的月份（YearMonth 字串），空字串代表從 startMonth 開始 */
     val lastMonth: String = "",
     val startMonth: String = YearMonth.now().toString(),
+    /** 每幾個月一次（1 = 每月，12 = 每年） */
+    val everyMonths: Int = 1,
+    /** 分期總期數（0 = 不限期） */
+    val count: Int = 0,
+    /** 已記入的期數 */
+    val done: Int = 0,
 ) {
+    val isInstallment: Boolean get() = count > 0
+    val remaining: Int get() = (count - done).coerceAtLeast(0)
+    /** 平均每月金額（訂閱總覽用） */
+    val monthly: Double get() = amount / everyMonths.coerceAtLeast(1)
+
     fun toJson(): JSONObject = JSONObject().put("id", id).put("title", title).put("type", type)
         .put("category", category).put("amount", amount).put("account", account).put("day", day)
         .put("enabled", enabled).put("lastMonth", lastMonth).put("startMonth", startMonth)
+        .put("everyMonths", everyMonths).put("count", count).put("done", done)
 
     companion object {
         fun fromJson(o: JSONObject) = Recurring(
@@ -273,6 +297,9 @@ data class Recurring(
             enabled = o.optBoolean("enabled", true),
             lastMonth = o.optString("lastMonth"),
             startMonth = o.optString("startMonth", YearMonth.now().toString()),
+            everyMonths = o.optInt("everyMonths", 1).coerceIn(1, 24),
+            count = o.optInt("count", 0).coerceAtLeast(0),
+            done = o.optInt("done", 0).coerceAtLeast(0),
         )
     }
 }
@@ -462,6 +489,7 @@ class LedgerRepository private constructor(private val appContext: Context) {
     }
 
     fun delete(id: String) {
+        entries.firstOrNull { it.id == id }?.let { e -> e.receipts.forEach { CardPhotos.delete(context, e.receiptKey, it) } }
         entries.removeAll { it.id == id }
         save()
     }
@@ -619,13 +647,15 @@ class LedgerRepository private constructor(private val appContext: Context) {
         for (idx in recurring.indices) {
             var r = recurring[idx]
             if (!r.enabled || r.amount <= 0) continue
+            val step = r.everyMonths.coerceAtLeast(1).toLong()
             var m = if (r.lastMonth.isBlank()) {
                 runCatching { YearMonth.parse(r.startMonth) }.getOrDefault(now)
             } else {
-                runCatching { YearMonth.parse(r.lastMonth).plusMonths(1) }.getOrDefault(now)
+                runCatching { YearMonth.parse(r.lastMonth).plusMonths(step) }.getOrDefault(now)
             }
             var guard = 0
             while (!m.isAfter(now) && guard++ < 36) {
+                if (r.isInstallment && r.done >= r.count) break
                 val due = m.atDay(r.day.coerceAtMost(m.lengthOfMonth()))
                 if (due.isAfter(today)) break
                 val key = "rec:${r.id}:$m"
@@ -635,7 +665,7 @@ class LedgerRepository private constructor(private val appContext: Context) {
                             time = due.atTime(9, 0).atZone(zone).toInstant().toEpochMilli(),
                             amount = r.amount,
                             category = r.category,
-                            note = r.title,
+                            note = if (r.isInstallment) "${r.title}（分期 ${r.done + 1}/${r.count}）" else r.title,
                             source = "recurring",
                             key = key,
                             type = r.type,
@@ -644,9 +674,11 @@ class LedgerRepository private constructor(private val appContext: Context) {
                     )
                     added++
                 }
-                r = r.copy(lastMonth = m.toString())
-                m = m.plusMonths(1)
+                r = r.copy(lastMonth = m.toString(), done = r.done + 1)
+                m = m.plusMonths(step)
             }
+            // 分期付完自動停用
+            if (r.isInstallment && r.done >= r.count && r.enabled) r = r.copy(enabled = false)
             if (r != recurring[idx]) recurring[idx] = r
         }
         if (added > 0) save()
@@ -659,7 +691,7 @@ class LedgerRepository private constructor(private val appContext: Context) {
         val start = if (r.lastMonth.isBlank()) {
             runCatching { YearMonth.parse(r.startMonth) }.getOrDefault(YearMonth.now())
         } else {
-            runCatching { YearMonth.parse(r.lastMonth).plusMonths(1) }.getOrDefault(YearMonth.now())
+            runCatching { YearMonth.parse(r.lastMonth).plusMonths(r.everyMonths.coerceAtLeast(1).toLong()) }.getOrDefault(YearMonth.now())
         }
         return start.atDay(r.day.coerceAtMost(start.lengthOfMonth()))
     }
@@ -785,6 +817,55 @@ class LedgerRepository private constructor(private val appContext: Context) {
             }
         }
         return b
+    }
+
+    // ---------- 信用卡帳單週期 ----------
+
+    data class CardCycle(
+        /** 本期（尚未結帳） */
+        val curFrom: LocalDate,
+        val curTo: LocalDate,
+        val curSpent: Double,
+        /** 上期（已結帳）帳單 */
+        val stmtFrom: LocalDate,
+        val stmtTo: LocalDate,
+        val stmtAmount: Double,
+        /** 上期繳款截止日 */
+        val due: LocalDate?,
+        /** 結帳後轉入（繳款）的金額 */
+        val paid: Double,
+    ) {
+        val isPaid: Boolean get() = stmtAmount <= 0.5 || paid + 0.5 >= stmtAmount
+    }
+
+    private fun closingOf(m: YearMonth, day: Int): LocalDate = m.atDay(day.coerceAtMost(m.lengthOfMonth()))
+
+    /** 依結帳日算本期／上期金額與繳款日 */
+    fun cardCycle(acc: Account, today: LocalDate = LocalDate.now()): CardCycle? {
+        if (!acc.hasCycle) return null
+        val thisMonth = YearMonth.from(today)
+        val thisClosing = closingOf(thisMonth, acc.closingDay)
+        val lastClosing = if (today.isAfter(thisClosing)) thisClosing else closingOf(thisMonth.minusMonths(1), acc.closingDay)
+        val prevClosing = closingOf(YearMonth.from(lastClosing).minusMonths(1), acc.closingDay)
+        val nextClosing = closingOf(YearMonth.from(lastClosing).plusMonths(1), acc.closingDay)
+        val zone = ZoneId.systemDefault()
+        fun dayOf(e: LedgerEntry) = java.time.Instant.ofEpochMilli(e.time).atZone(zone).toLocalDate()
+        fun spent(from: LocalDate, to: LocalDate) = entries.filter { it.account == acc.id }.filter {
+            val d = dayOf(it); !d.isBefore(from) && !d.isAfter(to)
+        }.sumOf { if (it.type == EntryType.EXPENSE) it.amount else if (it.type == EntryType.INCOME) -it.amount else 0.0 }
+        val due = if (acc.dueDay in 1..31) {
+            var m = YearMonth.from(lastClosing)
+            var d = closingOf(m, acc.dueDay)
+            if (!d.isAfter(lastClosing)) { m = m.plusMonths(1); d = closingOf(m, acc.dueDay) }
+            d
+        } else null
+        val paid = entries.filter { it.type == EntryType.TRANSFER && it.toAccount == acc.id && dayOf(it).isAfter(lastClosing) }
+            .sumOf { it.amount }
+        return CardCycle(
+            curFrom = lastClosing.plusDays(1), curTo = nextClosing, curSpent = spent(lastClosing.plusDays(1), nextClosing),
+            stmtFrom = prevClosing.plusDays(1), stmtTo = lastClosing, stmtAmount = spent(prevClosing.plusDays(1), lastClosing),
+            due = due, paid = paid,
+        )
     }
 
     fun upsertAccount(a: Account) {

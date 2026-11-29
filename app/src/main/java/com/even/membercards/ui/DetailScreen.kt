@@ -106,7 +106,13 @@ fun DetailScreen(
     val front = rememberCardPhoto(card.id, CardPhotos.FRONT, 0, 600)
     val back = rememberCardPhoto(card.id, CardPhotos.BACK, 0, 600)
 
-    LaunchedEffect(id) { repo.markUsed(id) }
+    LaunchedEffect(id) {
+        repo.markUsed(id)
+        // 到店推薦：記下這張卡在哪裡用（只在開著 App 時定位）
+        if (settings.nearbyCards && com.even.membercards.data.LocationTagger.hasPermission(context)) {
+            com.even.membercards.data.LocationTagger.current(context)?.let { l -> repo.addPlace(id, l.latitude, l.longitude) }
+        }
+    }
     if (settings.autoBrightness && (card.number.isNotBlank() || carrierBmp != null)) KeepScreenBright()
 
     val accent = accentOf(card.color)
@@ -211,6 +217,45 @@ fun DetailScreen(
                             style = MonoLabel,
                             color = accent,
                         )
+                    }
+                }
+                // 刷哪張卡最划算（有設定回饋規則時）
+                val bestPay = remember(card.id, card.name, card.folder) {
+                    val extras = com.even.membercards.data.ExtrasRepository.instance(context)
+                    if (extras.rewards.isEmpty()) emptyList()
+                    else extras.bestRewards(
+                        com.even.membercards.data.LedgerRepository.instance(context),
+                        card.name, card.appLabel, card.folder,
+                    ).filter { it.second.rate > 0 }.take(2)
+                }
+                if (bestPay.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Hud.Ok.copy(alpha = 0.08f))
+                            .border(1.dp, Hud.Ok.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("💳", fontSize = 16.sp)
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            val (acc, rule) = bestPay.first()
+                            Text(
+                                "刷 ${acc.name} 最划算 · 回饋 ${trimRate(rule.rate)}%",
+                                color = Hud.Ok, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                            )
+                            val second = bestPay.getOrNull(1)
+                            Text(
+                                listOfNotNull(
+                                    rule.note.takeIf { it.isNotBlank() },
+                                    second?.let { "次選 ${it.first.name} ${trimRate(it.second.rate)}%" },
+                                ).joinToString(" · "),
+                                color = Hud.TextDim, fontSize = 11.sp,
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(20.dp))
@@ -616,3 +661,6 @@ private object BlockParentScroll : NestedScrollConnection {
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset = available
     override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity = available
 }
+
+
+private fun trimRate(v: Double): String = if (v == Math.floor(v)) v.toLong().toString() else v.toString()

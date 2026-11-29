@@ -31,6 +31,7 @@ import com.even.membercards.ui.LedgerScreen
 import com.even.membercards.data.Shortcuts
 import com.even.membercards.data.Updater
 import com.even.membercards.ui.AppTheme
+import com.even.membercards.ui.LedgerToolsScreen
 import com.even.membercards.ui.Hud
 import com.even.membercards.ui.Palettes
 import com.even.membercards.ui.DetailScreen
@@ -61,6 +62,7 @@ sealed interface Screen {
     data object Reorder : Screen
     data object Ledger : Screen
     data object AutoRecord : Screen
+    data class LedgerTools(val page: String = "hub") : Screen
     data class LedgerEdit(
         val id: String?,
         val amount: Double? = null,
@@ -335,6 +337,14 @@ fun App(
             onAdd = { stack.add(Screen.LedgerEdit(null)) },
             onEdit = { stack.add(Screen.LedgerEdit(it)) },
             onAutoSetup = { stack.add(Screen.AutoRecord) },
+            onTools = { stack.add(Screen.LedgerTools()) },
+        )
+
+        is Screen.LedgerTools -> LedgerToolsScreen(
+            ledger = LedgerRepository.instance(context),
+            extras = com.even.membercards.data.ExtrasRepository.instance(context),
+            initialPage = current.page,
+            onBack = { pop() },
         )
 
         Screen.AutoRecord -> AutoRecordScreen(

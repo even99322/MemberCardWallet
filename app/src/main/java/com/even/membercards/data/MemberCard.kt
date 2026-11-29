@@ -37,6 +37,10 @@ data class MemberCard(
     val uses: Int = 0,
     /** 寄杯／多次券：剩餘份數 */
     val usesLeft: Int = 0,
+    /** 點數到期日（UTC 午夜毫秒），0 = 未設定 */
+    val pointsExpiry: Long = 0L,
+    /** 使用過這張卡的地點（緯度, 經度），到店推薦用，最多 10 個 */
+    val places: List<Pair<Double, Double>> = emptyList(),
 ) {
     val isMultiUse: Boolean get() = isCoupon && uses > 0
 
@@ -70,6 +74,10 @@ data class MemberCard(
         put("usedAt", usedAt)
         put("uses", uses)
         put("usesLeft", usesLeft)
+        put("pointsExpiry", pointsExpiry)
+        if (places.isNotEmpty()) {
+            put("places", org.json.JSONArray().also { a -> places.forEach { (la, lo) -> a.put(org.json.JSONArray().put(la).put(lo)) } })
+        }
     }
 
     companion object {
@@ -97,6 +105,12 @@ data class MemberCard(
             usedAt = o.optLong("usedAt", 0L),
             uses = o.optInt("uses", 0),
             usesLeft = o.optInt("usesLeft", 0),
+            pointsExpiry = o.optLong("pointsExpiry", 0L),
+            places = o.optJSONArray("places")?.let { a ->
+                (0 until a.length()).mapNotNull { i ->
+                    a.optJSONArray(i)?.let { p -> if (p.length() >= 2) p.optDouble(0) to p.optDouble(1) else null }
+                }
+            } ?: emptyList(),
         )
 
         const val KIND_CARD = "card"

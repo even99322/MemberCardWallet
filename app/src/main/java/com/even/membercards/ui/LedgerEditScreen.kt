@@ -96,6 +96,9 @@ fun LedgerEditScreen(
     val context = LocalContext.current
     val zone = ZoneId.systemDefault()
     val existing = remember(entryId) { entryId?.let { ledger.get(it) } }
+    // 新紀錄先決定 id，收據照片才能先存
+    val draftId = remember(entryId) { existing?.id ?: java.util.UUID.randomUUID().toString() }
+    var receipts by remember(entryId) { mutableStateOf(existing?.receipts ?: emptyList()) }
     // 位置：沒動過就用資料庫裡最新的（背景定位可能晚一點才寫入）
     val live = existing?.let { e -> ledger.entries.firstOrNull { it.id == e.id } }
     var locTouched by remember { mutableStateOf(false) }
@@ -215,7 +218,7 @@ fun LedgerEditScreen(
         val keepMerchant = existing?.merchant?.takeIf { it.isNotBlank() && it == n }
             ?: prefillMerchant.takeIf { existing == null && it.isNotBlank() && it == n }
             ?: ""
-        val base = existing?.let { ledger.get(it.id) ?: it } ?: LedgerEntry(amount = v, method = prefillMethod)
+        val base = existing?.let { ledger.get(it.id) ?: it } ?: LedgerEntry(id = draftId, amount = v, method = prefillMethod)
         val withLoc = if (locTouched) {
             base.copy(lat = locLat, lng = locLng, accuracy = locAcc, place = if (locLat == null) "" else locPlace)
         } else base
@@ -229,6 +232,7 @@ fun LedgerEditScreen(
                 account = account,
                 toAccount = if (type == EntryType.TRANSFER) toAccount else "",
                 time = time,
+                receipts = receipts,
             )
         )
         if (existing == null && type != EntryType.TRANSFER && account.isNotBlank()) ledger.defaultAccount = account
@@ -478,6 +482,12 @@ fun LedgerEditScreen(
                             }
                         }
                     }
+                    // 收據照片
+                    ReceiptRow(
+                        key = "r_$draftId",
+                        receipts = receipts,
+                        onChange = { receipts = it },
+                    )
                     val quick = if (type == EntryType.TRANSFER) emptyList() else ledger.quickNotes(category)
                     if (quick.isNotEmpty()) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

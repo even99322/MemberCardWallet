@@ -1,5 +1,6 @@
 package com.even.membercards.ui
 
+import com.even.membercards.data.formatMoney
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,10 +57,38 @@ fun RecurringManagerDialog(ledger: LedgerRepository, onDismiss: () -> Unit) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "訂閱、房租、薪水這類每月固定的收支，到了設定的日期會自動記一筆。",
+                    "訂閱、房租、薪水、信用卡分期這類固定收支，到了設定的日期會自動記一筆。",
                     color = Hud.TextDim,
                     fontSize = 12.sp,
                 )
+                // 訂閱總覽
+                val subs = ledger.recurring.filter { it.enabled && it.type == EntryType.EXPENSE && !it.isInstallment }
+                val inst = ledger.recurring.filter { it.enabled && it.isInstallment && it.remaining > 0 }
+                if (subs.isNotEmpty() || inst.isNotEmpty()) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Hud.Surface2)
+                            .border(1.dp, Hud.LineBright, RoundedCornerShape(8.dp))
+                            .padding(10.dp),
+                    ) {
+                        if (subs.isNotEmpty()) {
+                            val m = subs.sumOf { it.monthly }
+                            Text("固定支出 ${subs.size} 項", style = MonoLabel, color = Hud.TextDim)
+                            Text(
+                                "每月約 ${formatMoney(m)}　·　每年 ${formatMoney(m * 12)}",
+                                color = Hud.Cyan, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+                            )
+                        }
+                        if (inst.isNotEmpty()) {
+                            Text(
+                                "分期中 ${inst.size} 筆　·　尚未付 ${formatMoney(inst.sumOf { it.amount * it.remaining })}",
+                                color = Hud.Warn, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                    }
+                }
                 if (ledger.recurring.isEmpty()) {
                     Text("還沒有定期收支", color = Hud.TextFaint, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
                 } else {
@@ -87,7 +116,13 @@ fun RecurringManagerDialog(ledger: LedgerRepository, onDismiss: () -> Unit) {
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        if (r.enabled) "每月 ${r.day} 號 · 下次 ${ledger.nextDue(r)}" else "已暫停",
+                                        when {
+                                            r.isInstallment && r.remaining == 0 -> "分期已付清（${r.count} 期）"
+                                            !r.enabled -> "已暫停"
+                                            r.isInstallment -> "分期 ${r.done}/${r.count} · 剩 ${r.remaining} 期 · 下次 ${ledger.nextDue(r)}"
+                                            r.everyMonths == 12 -> "每年 · 下次 ${ledger.nextDue(r)}"
+                                            else -> "每月 ${r.day} 號 · 下次 ${ledger.nextDue(r)}"
+                                        },
                                         style = MonoLabel.copy(fontSize = 10.sp, letterSpacing = 0.5.sp),
                                         color = Hud.TextDim,
                                     )
@@ -124,6 +159,8 @@ private fun RecurringEditDialog(ledger: LedgerRepository, r: Recurring?, onDismi
     var account by remember { mutableStateOf(r?.account ?: ledger.defaultAccount) }
     var day by remember { mutableStateOf((r?.day ?: LocalDate.now().dayOfMonth).toString()) }
     var enabled by remember { mutableStateOf(r?.enabled ?: true) }
+    var every by remember { mutableStateOf(r?.everyMonths ?: 1) }
+    var countText by remember { mutableStateOf(r?.count?.takeIf { it > 0 }?.toString() ?: "") }
     var includeThisMonth by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
 
@@ -181,6 +218,37 @@ private fun RecurringEditDialog(ledger: LedgerRepository, r: Recurring?, onDismi
                         )
                     }
                 }
+                item { Column {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        listOf(1 to "每月", 12 to "每年").forEach { (k, label) ->
+                            FilterChip(
+                                selected = every == k,
+                                onClick = { every = k },
+                                label = { Text(label) },
+                                colors = hudChipColors(),
+                                border = hudChipBorder(every == k),
+                            )
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        OutlinedTextField(
+                            value = countText,
+                            onValueChange = { v -> countText = v.filter { it.isDigit() }.take(3) },
+                            label = { Text("分期期數") },
+                            placeholder = { Text("不限") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            colors = hudFieldColors(),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (r != null && r.isInstallment) {
+                        Text("已記 ${r.done} 期，剩 ${r.remaining} 期", color = Hud.TextDim, fontSize = 12.sp)
+                    } else if (countText.isNotBlank()) {
+                        val c = countText.toIntOrNull() ?: 0
+                        val v = amount.toDoubleOrNull() ?: 0.0
+                        if (c > 0 && v > 0) Text("分期總額 ${formatMoney(v * c)}，付完自動停止", color = Hud.TextDim, fontSize = 12.sp)
+                    }
+                } }
                 item {
                     Column {
                         Text("分類", style = MonoLabel, color = Hud.TextDim)
@@ -250,6 +318,8 @@ private fun RecurringEditDialog(ledger: LedgerRepository, r: Recurring?, onDismi
                         account = account,
                         day = d,
                         enabled = enabled,
+                        everyMonths = every,
+                        count = countText.toIntOrNull()?.coerceIn(0, 360) ?: 0,
                     )
                 )
                 val n = ledger.runRecurring()

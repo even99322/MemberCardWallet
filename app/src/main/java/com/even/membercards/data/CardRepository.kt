@@ -73,6 +73,7 @@ class CardRepository private constructor(private val context: Context) {
         }
         Shortcuts.updateDynamic(context, cards.toList())
         com.even.membercards.CarrierWidget.updateAll(context)
+        com.even.membercards.CardWidget.updateAll(context)
     }
 
     fun get(id: String): MemberCard? = cards.firstOrNull { it.id == id }
@@ -161,6 +162,13 @@ class CardRepository private constructor(private val context: Context) {
         upsert(c.copy(folder = folder))
     }
 
+    /** 記下這張卡在哪裡用過（100 公尺內視為同一地點） */
+    fun addPlace(id: String, lat: Double, lng: Double) {
+        val c = get(id) ?: return
+        if (c.places.any { (la, lo) -> distanceM(la, lo, lat, lng) < 100 }) return
+        upsert(c.copy(places = (c.places + (lat to lng)).takeLast(10)))
+    }
+
     fun markUsed(id: String) {
         val c = get(id) ?: return
         upsert(c.copy(lastUsed = System.currentTimeMillis(), useCount = c.useCount + 1))
@@ -206,4 +214,15 @@ class CardRepository private constructor(private val context: Context) {
         save()
         return n
     }
+}
+
+
+/** 兩點距離（公尺，球面近似） */
+fun distanceM(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+    val r = 6_371_000.0
+    val dLat = Math.toRadians(lat2 - lat1)
+    val dLng = Math.toRadians(lng2 - lng1)
+    val a = Math.sin(dLat / 2).let { it * it } +
+        Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) * Math.sin(dLng / 2).let { it * it }
+    return 2 * r * Math.asin(Math.sqrt(a.coerceIn(0.0, 1.0)))
 }

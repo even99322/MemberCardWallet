@@ -108,6 +108,31 @@ class ReminderWorker(context: Context, params: WorkerParameters) : Worker(contex
                 sent++
             }
 
+            // 1b. 點數到期（30 天、7 天、1 天、當天）
+            CardRepository.instance(context).cards.toList().forEach { c ->
+                if (c.pointsExpiry <= 0) return@forEach
+                val exp = Instant.ofEpochMilli(c.pointsExpiry).atZone(ZoneOffset.UTC).toLocalDate()
+                val days = ChronoUnit.DAYS.between(today, exp)
+                val stage = when (days) {
+                    0L -> "0"
+                    1L -> "1"
+                    in 2L..7L -> "7"
+                    in 8L..30L -> "30"
+                    else -> null
+                } ?: return@forEach
+                val key = "pts:${c.id}:$exp:$stage"
+                if (settings.reminderSent(key)) return@forEach
+                notify(
+                    context,
+                    key.hashCode(),
+                    "「${c.name}」點數" + when (stage) { "0" -> "今天到期"; "1" -> "明天到期"; else -> " $days 天後到期" },
+                    (if (c.points.isNotBlank()) "目前 ${c.points}，" else "") + "記得在 $exp 前用掉",
+                    Shortcuts.openIntent(context, c.id),
+                )
+                settings.markReminderSent(key)
+                sent++
+            }
+
             // 2. 定期收支明天到期
             val ledger = LedgerRepository.instance(context)
             val tomorrow = today.plusDays(1)
@@ -153,6 +178,51 @@ class ReminderWorker(context: Context, params: WorkerParameters) : Worker(contex
                         sent++
                     }
                 }
+            }
+            // 每月 1 號：上月報告
+            if (today.dayOfMonth == 1) {
+                val last = YearMonth.from(today).minusMonths(1)
+                val key = "report:$last"
+                if (!settings.reminderSent(key)) {
+                    val exp = ledger.monthExpense(last)
+                    val prev = ledger.monthExpense(last.minusMonths(1))
+                    if (exp > 0) {
+                        val diff = exp - prev
+                        notify(
+                            context,
+                            key.hashCode(),
+                            "📊 ${last.monthValue} 月報告",
+                            "支出 ${formatMoney(exp)}" + when {
+                                prev <= 0 -> ""
+                                diff > 0 -> "，比前一個月多 ${formatMoney(diff)}"
+                                else -> "，比前一個月少 ${formatMoney(-diff)}"
+                            } + "。打開記帳 → 工具 → 月報看詳細",
+                            openApp(context),
+                        )
+                        sent++
+                    }
+                    settings.markReminderSent(key)
+                }
+            }
+
+            // 信用卡繳款提醒：繳款日前 3 天與當天，未繳才提醒
+            ledger.accounts.filter { it.hasCycle }.forEach { acc ->
+                val c = ledger.cardCycle(acc, today) ?: return@forEach
+                val due = c.due ?: return@forEach
+                if (c.isPaid) return@forEach
+                val days = Duration.between(today.atStartOfDay(), due.atStartOfDay()).toDays()
+                if (days != 3L && days != 0L) return@forEach
+                val key = "due:${acc.id}:$due:$days"
+                if (settings.reminderSent(key)) return@forEach
+                notify(
+                    context,
+                    key.hashCode(),
+                    if (days == 0L) "💳 今天是 ${acc.name} 繳款日" else "💳 ${acc.name} 3 天後繳款",
+                    "上期帳單 ${formatMoney(c.stmtAmount - c.paid)}，截止 ${due.monthValue}/${due.dayOfMonth}",
+                    openApp(context),
+                )
+                settings.markReminderSent(key)
+                sent++
             }
             return sent
         }

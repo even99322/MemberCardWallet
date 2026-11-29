@@ -257,6 +257,8 @@ fun SettingsScreen(
                         checked = settings.carrierOnCard,
                         onChange = { settings.carrierOnCard = it },
                     )
+                    HudDivider()
+                    NearbyCardsRow(settings)
                 }
 
                 HudSection("03", "資料")

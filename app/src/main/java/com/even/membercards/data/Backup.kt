@@ -28,6 +28,7 @@ object Backup {
             .put("quick", AppSettings.instance(context).quickJson())
             .put("ledger", ledger.exportJson())
             .put("ledgerMeta", ledger.exportMeta())
+            .put("extras", ExtrasRepository.instance(context).exportJson())
             .put("backupAt", System.currentTimeMillis())
             .put("app", "MemberCardWallet")
     }
@@ -118,6 +119,7 @@ object Backup {
         val ledger = LedgerRepository.instance(context)
         o.optJSONObject("quick")?.let { AppSettings.instance(context).applyQuickJson(it) }
         o.optJSONObject("ledgerMeta")?.let { ledger.importMeta(it) }
+        o.optJSONObject("extras")?.let { ExtrasRepository.instance(context).importJson(it) }
         val entries = o.optJSONArray("ledger")?.let { ledger.importJson(it) } ?: 0
         val cards = CardRepository.instance(context).importJson(text)
         return RestoreResult(cards, entries, photos)

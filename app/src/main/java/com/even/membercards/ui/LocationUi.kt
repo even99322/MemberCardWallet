@@ -1,5 +1,9 @@
 package com.even.membercards.ui
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -167,6 +171,89 @@ fun RecordLocationRow(settings: AppSettings) {
             dismissButton = {
                 TextButton(onClick = { askBackground = false }) { Text("先不要", color = Hud.TextDim) }
             },
+        )
+    }
+}
+
+/** 首頁「附近可用的卡」：依目前位置推薦（需開啟到店推薦與位置權限） */
+@Composable
+fun NearbyCardsStrip(
+    settings: AppSettings,
+    onOpen: (com.even.membercards.data.MemberCard) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (!settings.nearbyCards) return
+    val context = LocalContext.current
+    val tick = rememberResumeTick()
+    var hits by remember { mutableStateOf<List<com.even.membercards.data.Nearby.Hit>>(emptyList()) }
+    androidx.compose.runtime.LaunchedEffect(tick) {
+        if (!LocationTagger.hasPermission(context)) return@LaunchedEffect
+        val l = LocationTagger.current(context) ?: return@LaunchedEffect
+        hits = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            com.even.membercards.data.Nearby.find(context, l.latitude, l.longitude)
+        }
+    }
+    if (hits.isEmpty()) return
+    Row(
+        modifier
+            .fillMaxWidth()
+            .horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("📍 附近", color = Hud.Cyan, fontSize = 13.sp, modifier = Modifier.padding(end = 8.dp))
+        hits.forEach { h ->
+            Row(
+                Modifier
+                    .padding(end = 8.dp)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+                    .background(Hud.Surface2)
+                    .border(1.dp, Hud.Cyan.copy(alpha = 0.5f), androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+                    .clickable { onOpen(h.card) }
+                    .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CardGlyph(h.card, 26.dp)
+                Spacer(Modifier.width(6.dp))
+                Text(h.card.name, color = Hud.Text, fontSize = 13.sp, maxLines = 1)
+                Text(" ${h.distance.toInt()}m", color = Hud.TextFaint, fontSize = 11.sp)
+            }
+        }
+    }
+}
+
+/** 設定頁：「到店推薦卡片」開關（只在打開 App 時定位） */
+@Composable
+fun NearbyCardsRow(settings: AppSettings) {
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
+        if (r.values.any { it }) settings.nearbyCards = true else context.toast("需要位置權限")
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable {
+                if (settings.nearbyCards) settings.nearbyCards = false
+                else if (LocationTagger.hasPermission(context)) settings.nearbyCards = true
+                else launcher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            }
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("到店推薦卡片", color = Hud.Text, fontSize = 15.sp)
+            Text("打開 App 時依目前位置，把附近用過的會員卡排在最上面（只在開 App 時定位）", color = Hud.TextDim, fontSize = 12.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(
+            checked = settings.nearbyCards,
+            onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Hud.OnPrimary,
+                checkedTrackColor = Hud.Cyan,
+                uncheckedThumbColor = Hud.TextDim,
+                uncheckedTrackColor = Hud.Surface2,
+                uncheckedBorderColor = Hud.LineBright,
+            ),
         )
     }
 }

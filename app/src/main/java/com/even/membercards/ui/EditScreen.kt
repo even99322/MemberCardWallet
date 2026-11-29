@@ -114,6 +114,8 @@ fun EditScreen(
     var datePicker by remember { mutableStateOf(false) }
     var decoding by remember { mutableStateOf(false) }
     var points by rememberSaveable { mutableStateOf(existing?.points ?: "") }
+    var pointsExpiry by rememberSaveable { mutableStateOf(existing?.pointsExpiry ?: 0L) }
+    var pointsDatePicker by remember { mutableStateOf(false) }
     var kind by rememberSaveable { mutableStateOf(existing?.kind ?: defaultKind) }
     var used by rememberSaveable { mutableStateOf(existing?.used ?: false) }
     var usesText by rememberSaveable { mutableStateOf(existing?.uses?.takeIf { it > 0 }?.toString() ?: "") }
@@ -204,6 +206,7 @@ fun EditScreen(
                     folder = folder,
                     expiry = expiry,
                     points = points.trim(),
+                    pointsExpiry = pointsExpiry,
                     kind = kind,
                     uses = if (kind == MemberCard.KIND_COUPON) (usesText.toIntOrNull() ?: 0).coerceIn(0, 999) else 0,
                     usesLeft = if (kind == MemberCard.KIND_COUPON) {
@@ -579,12 +582,24 @@ fun EditScreen(
                     colors = hudFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    DropdownField(
+                        label = "點數到期日（到期前提醒）",
+                        value = if (pointsExpiry > 0) expiryDate(pointsExpiry).toString() else "未設定",
+                        expanded = false,
+                        onExpand = { if (it) pointsDatePicker = true },
+                        modifier = Modifier.weight(1f),
+                    ) {}
+                    if (pointsExpiry > 0) {
+                        IconButton(onClick = { pointsExpiry = 0L }) { Icon(Icons.Filled.Close, "清除日期", tint = Hud.TextDim) }
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PhotoSlot("正面", draftId, CardPhotos.FRONT, photoVersion, { photoVersion++ }, Modifier.weight(1f))
                     PhotoSlot("背面", draftId, CardPhotos.BACK, photoVersion, { photoVersion++ }, Modifier.weight(1f))
                 }
                 Text(
-                    "照片只存在這支手機，不包含在備份檔中。",
+                    "照片會一起包含在雲端備份中。",
                     color = Hud.TextFaint,
                     fontSize = 11.sp,
                 )
@@ -619,6 +634,24 @@ fun EditScreen(
                 }) { Text("確定") }
             },
             dismissButton = { TextButton(onClick = { datePicker = false }) { Text("取消") } },
+        ) {
+            DatePicker(state = state)
+        }
+    }
+
+    if (pointsDatePicker) {
+        val state = rememberDatePickerState(
+            initialSelectedDateMillis = if (pointsExpiry > 0) pointsExpiry else null,
+        )
+        DatePickerDialog(
+            onDismissRequest = { pointsDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { pointsExpiry = it }
+                    pointsDatePicker = false
+                }) { Text("確定") }
+            },
+            dismissButton = { TextButton(onClick = { pointsDatePicker = false }) { Text("取消") } },
         ) {
             DatePicker(state = state)
         }

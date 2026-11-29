@@ -1,5 +1,9 @@
 package com.even.membercards.ui
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -167,5 +171,101 @@ fun FullscreenPhoto(cardId: String, side: String, onClose: () -> Unit) {
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 32.dp),
         )
+    }
+}
+
+
+/** 記帳的收據照片列：縮圖＋「🧾 收據」新增（拍照／相簿），點縮圖全螢幕，✕ 刪除。最多 4 張。 */
+@Composable
+fun ReceiptRow(key: String, receipts: List<String>, onChange: (List<String>) -> Unit) {
+    val context = LocalContext.current
+    var menu by remember { mutableStateOf(false) }
+    var version by remember { mutableStateOf(0) }
+    var viewing by remember { mutableStateOf<String?>(null) }
+
+    fun nextSide(): String = ((receipts.mapNotNull { it.toIntOrNull() }.maxOrNull() ?: 0) + 1).toString()
+    fun saveFrom(uri: Uri) {
+        val side = nextSide()
+        if (CardPhotos.save(context, key, side, uri)) {
+            onChange(receipts + side)
+            version++
+        } else context.toast("照片讀取失敗")
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) saveFrom(uri)
+    }
+    val cameraUri = remember {
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", CardPhotos.cameraTemp(context))
+    }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (ok) saveFrom(cameraUri)
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) camera.launch(cameraUri) else context.toast("需要相機權限才能拍照")
+    }
+
+    Row(
+        Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        receipts.forEach { side ->
+            val photo = rememberCardPhoto(key, side, version, 300)
+            Box(
+                Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Hud.Surface2)
+                    .border(1.dp, Hud.LineBright, RoundedCornerShape(8.dp))
+                    .clickable { viewing = side },
+            ) {
+                if (photo != null) Image(photo, "收據", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xAA000000))
+                        .clickable {
+                            CardPhotos.delete(context, key, side)
+                            onChange(receipts - side)
+                        },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Filled.Close, "刪除", tint = Color.White, modifier = Modifier.size(12.dp)) }
+            }
+        }
+        if (receipts.size < 4) {
+            Box {
+                Text(
+                    if (receipts.isEmpty()) "🧾 加收據照片" else "＋",
+                    color = Hud.TextDim,
+                    fontSize = 13.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Hud.Surface2)
+                        .border(1.dp, Hud.Line, RoundedCornerShape(6.dp))
+                        .clickable { menu = true }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("拍照") }, onClick = {
+                        menu = false
+                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                            camera.launch(cameraUri)
+                        } else permission.launch(Manifest.permission.CAMERA)
+                    })
+                    DropdownMenuItem(text = { Text("從相簿選擇") }, onClick = {
+                        menu = false
+                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    })
+                }
+            }
+        }
+    }
+    viewing?.let { side ->
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { viewing = null },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+        ) { FullscreenPhoto(key, side) { viewing = null } }
     }
 }

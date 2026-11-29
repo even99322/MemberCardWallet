@@ -271,6 +271,11 @@ fun ListScreen(
                         onOpenLedger = onOpenLedger,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 6.dp),
                     )
+                    NearbyCardsStrip(
+                        settings = settings,
+                        onOpen = { onOpenDetail(it.id) },
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                    )
                 }
 
                 if (repo.cards.isNotEmpty()) {

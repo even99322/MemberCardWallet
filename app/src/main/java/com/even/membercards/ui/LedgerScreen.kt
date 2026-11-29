@@ -92,6 +92,7 @@ fun LedgerScreen(
     onAdd: () -> Unit,
     onEdit: (String) -> Unit,
     onAutoSetup: () -> Unit,
+    onTools: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var monthText by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
@@ -142,6 +143,7 @@ fun LedgerScreen(
                         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
                     },
                     actions = {
+                        TextButton(onClick = onTools) { Text("工具", color = Hud.Cyan) }
                         if (tab == 0) {
                             IconButton(onClick = {
                                 searchOpen = !searchOpen
@@ -511,9 +513,10 @@ private fun EntryRow(ledger: LedgerRepository, e: LedgerEntry, zone: ZoneId, onC
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (e.hasLocation) {
+            if (e.hasLocation || e.receipts.isNotEmpty()) {
                 Text(
-                    "📍 " + e.place.ifBlank { "已記錄位置" },
+                    (if (e.receipts.isNotEmpty()) "🧾${e.receipts.size} " else "") +
+                        (if (e.hasLocation) "📍 " + e.place.ifBlank { "已記錄位置" } else ""),
                     fontSize = 11.sp,
                     color = Hud.Cyan.copy(alpha = 0.85f),
                     maxLines = 1,

@@ -1,5 +1,6 @@
 package com.even.membercards.ui
 
+import com.even.membercards.data.formatMoney
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -102,7 +103,7 @@ fun LedgerAccountsTab(ledger: LedgerRepository) {
                         )
                     }
                 }
-                items(group, key = { it.id }) { a ->
+                items(group, key = { it.id }) { a -> Column {
                     val b = balances[a.id] ?: 0.0
                     Row(
                         Modifier
@@ -136,7 +137,40 @@ fun LedgerAccountsTab(ledger: LedgerRepository) {
                         }
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Hud.TextFaint)
                     }
-                }
+                    // 信用卡帳單週期
+                    ledger.cardCycle(a)?.let { c ->
+                        val fmt = java.time.format.DateTimeFormatter.ofPattern("M/d")
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
+                        ) {
+                            Text(
+                                "本期 ${c.curFrom.format(fmt)}–${c.curTo.format(fmt)} 已刷 ${formatMoney(c.curSpent)}",
+                                color = Hud.TextDim, fontSize = 12.sp,
+                            )
+                            if (c.stmtAmount > 0.5) {
+                                val days = c.due?.let { java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.now(), it) }
+                                Text(
+                                    "上期帳單 ${formatMoney(c.stmtAmount)}" +
+                                        (c.due?.let { " · 繳款日 ${it.format(fmt)}" } ?: "") +
+                                        when {
+                                            c.isPaid -> " · ✓ 已繳"
+                                            days != null && days < 0 -> " · ⚠ 已過繳款日"
+                                            days != null -> " · 剩 $days 天"
+                                            else -> ""
+                                        },
+                                    color = when {
+                                        c.isPaid -> Hud.Ok
+                                        days != null && days <= 3 -> Hud.Warn
+                                        else -> Hud.TextDim
+                                    },
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+                    }
+                } }
             }
         }
 
@@ -200,6 +234,8 @@ private fun AccountEditDialog(ledger: LedgerRepository, account: Account?, onDis
         )
     }
     var confirmDelete by remember { mutableStateOf(false) }
+    var closing by remember { mutableStateOf(account?.closingDay?.takeIf { it > 0 }?.toString() ?: "") }
+    var due by remember { mutableStateOf(account?.dueDay?.takeIf { it > 0 }?.toString() ?: "") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -248,6 +284,29 @@ private fun AccountEditDialog(ledger: LedgerRepository, account: Account?, onDis
                     colors = hudFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (type == "credit") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = closing,
+                            onValueChange = { v -> closing = v.filter { it.isDigit() }.take(2) },
+                            label = { Text("每月結帳日") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            colors = hudFieldColors(),
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = due,
+                            onValueChange = { v -> due = v.filter { it.isDigit() }.take(2) },
+                            label = { Text("繳款截止日") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            colors = hudFieldColors(),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Text("填了會顯示本期已刷金額，繳款日前 3 天提醒（從銀行轉帳到這張卡視為已繳）", color = Hud.TextDim, fontSize = 11.sp)
+                }
                 if (account != null) {
                     TextButton(onClick = { confirmDelete = true }) { Text("刪除這個帳戶", color = Hud.Danger) }
                 }
@@ -261,6 +320,8 @@ private fun AccountEditDialog(ledger: LedgerRepository, account: Account?, onDis
                     type = type,
                     emoji = emoji.ifBlank { Account.typeEmoji[type] ?: "💵" },
                     initial = initial.toDoubleOrNull() ?: 0.0,
+                    closingDay = if (type == "credit") closing.toIntOrNull()?.coerceIn(0, 31) ?: 0 else 0,
+                    dueDay = if (type == "credit") due.toIntOrNull()?.coerceIn(0, 31) ?: 0 else 0,
                 )
                 ledger.upsertAccount(a)
                 onDismiss()

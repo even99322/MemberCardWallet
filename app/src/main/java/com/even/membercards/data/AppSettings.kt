@@ -31,6 +31,15 @@ class AppSettings private constructor(context: Context) {
     private val carrierOnCardState = mutableStateOf(prefs.getBoolean(K_CARRIER_ON_CARD, true))
 
     private val themeState = mutableStateOf(prefs.getString(K_THEME, "hud") ?: "hud")
+    private val nearbyCardsState = mutableStateOf(prefs.getBoolean(K_NEARBY_CARDS, false))
+
+    /** 到店推薦卡片：打開 App 時依目前位置推薦附近用過的卡 */
+    var nearbyCards: Boolean
+        get() = nearbyCardsState.value
+        set(v) {
+            nearbyCardsState.value = v
+            prefs.edit().putBoolean(K_NEARBY_CARDS, v).apply()
+        }
 
     /** 介面主題（Palettes.key） */
     var theme: String
@@ -39,6 +48,7 @@ class AppSettings private constructor(context: Context) {
             themeState.value = v
             prefs.edit().putString(K_THEME, v).apply()
             com.even.membercards.LedgerWidget.updateAll(appContext)
+            com.even.membercards.CardWidget.updateAll(appContext)
         }
 
     private val backupUriState = mutableStateOf(prefs.getString(K_BACKUP_URI, "") ?: "")
@@ -301,6 +311,7 @@ class AppSettings private constructor(context: Context) {
         }.getOrDefault(emptyList())
         private const val K_PAY = "pay_apps"
         private const val K_RECORD_LOCATION = "record_location"
+        private const val K_NEARBY_CARDS = "nearby_cards"
         private const val K_BACKUP_URI = "backup_uri"
         private const val K_AUTO_BACKUP = "auto_backup"
         private const val K_LAST_BACKUP = "last_backup"

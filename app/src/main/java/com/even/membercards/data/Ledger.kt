@@ -105,12 +105,15 @@ data class Account(
     val closingDay: Int = 0,
     /** 信用卡繳款截止日（0 = 未設定） */
     val dueDay: Int = 0,
+    /** 信用額度（0 = 未設定） */
+    val creditLimit: Double = 0.0,
 ) {
     val isCredit: Boolean get() = type == "credit"
     val hasCycle: Boolean get() = isCredit && closingDay in 1..31
 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("type", type)
         .put("initial", initial).put("emoji", emoji).put("closingDay", closingDay).put("dueDay", dueDay)
+        .put("creditLimit", creditLimit)
 
     companion object {
         val typeLabels = linkedMapOf(
@@ -130,6 +133,7 @@ data class Account(
             emoji = o.optString("emoji").ifBlank { typeEmoji[o.optString("type", "cash")] ?: "💵" },
             closingDay = o.optInt("closingDay", 0).coerceIn(0, 31),
             dueDay = o.optInt("dueDay", 0).coerceIn(0, 31),
+            creditLimit = o.optDouble("creditLimit", 0.0).coerceAtLeast(0.0),
         )
     }
 }
@@ -470,6 +474,17 @@ class LedgerRepository private constructor(private val appContext: Context) {
         if (i >= 0) entries[i] = e else entries.add(e)
         save()
         if (i < 0) maybeTagLocation(e)
+        checkLimitSoon(e)
+    }
+
+    /** 刷了信用卡就檢查額度（延後執行，避免在資料更新途中通知） */
+    private fun checkLimitSoon(e: LedgerEntry) {
+        if (!e.isExpense) return
+        val acc = accounts.firstOrNull { it.id == e.account } ?: return
+        if (!acc.isCredit || acc.creditLimit <= 0) return
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            runCatching { com.even.membercards.ReminderWorker.checkCreditLimits(context) }
+        }, 500)
     }
 
     /** 更新某筆紀錄的消費地點；lat 為 null 代表移除 */
@@ -538,6 +553,7 @@ class LedgerRepository private constructor(private val appContext: Context) {
         entries.add(e)
         save()
         if (!bank) maybeTagLocation(e)
+        checkLimitSoon(e)
         return e
     }
 
@@ -866,6 +882,18 @@ class LedgerRepository private constructor(private val appContext: Context) {
             stmtFrom = prevClosing.plusDays(1), stmtTo = lastClosing, stmtAmount = spent(prevClosing.plusDays(1), lastClosing),
             due = due, paid = paid,
         )
+    }
+
+    /** 信用卡已用額度（未繳的欠款）與可用額度；未設額度回傳 null */
+    data class CreditUsage(val limit: Double, val used: Double) {
+        val available: Double get() = limit - used
+        val ratio: Double get() = if (limit > 0) used / limit else 0.0
+    }
+
+    fun creditUsage(acc: Account): CreditUsage? {
+        if (!acc.isCredit || acc.creditLimit <= 0) return null
+        val used = (-balance(acc)).coerceAtLeast(0.0)
+        return CreditUsage(acc.creditLimit, used)
     }
 
     fun upsertAccount(a: Account) {

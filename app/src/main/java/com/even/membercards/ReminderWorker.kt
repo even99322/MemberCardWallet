@@ -205,6 +205,8 @@ class ReminderWorker(context: Context, params: WorkerParameters) : Worker(contex
                 }
             }
 
+            sent += checkCreditLimits(context, settings, ledger, today)
+
             // 信用卡繳款提醒：繳款日前 3 天與當天，未繳才提醒
             ledger.accounts.filter { it.hasCycle }.forEach { acc ->
                 val c = ledger.cardCycle(acc, today) ?: return@forEach
@@ -224,6 +226,41 @@ class ReminderWorker(context: Context, params: WorkerParameters) : Worker(contex
                 settings.markReminderSent(key)
                 sent++
             }
+            return sent
+        }
+
+        /** 信用卡額度：使用到 80%／100% 各提醒一次（每個帳單期重新計算） */
+        fun checkCreditLimits(
+            context: Context,
+            settings: AppSettings = AppSettings.instance(context),
+            ledger: LedgerRepository = LedgerRepository.instance(context),
+            today: LocalDate = LocalDate.now(),
+        ): Int {
+            if (!settings.reminders || !canNotify(context)) return 0
+            ensureChannel(context)
+            var sent = 0
+                ledger.accounts.filter { it.isCredit }.forEach { acc ->
+                    val u = ledger.creditUsage(acc) ?: return@forEach
+                    val level = when {
+                        u.ratio >= 1.0 -> 100
+                        u.ratio >= 0.8 -> 80
+                        else -> return@forEach
+                    }
+                    val period = ledger.cardCycle(acc, today)?.curFrom?.toString() ?: YearMonth.from(today).toString()
+                    val key = "limit:${acc.id}:$period:$level"
+                    if (settings.reminderSent(key)) return@forEach
+                    notify(
+                        context,
+                        key.hashCode(),
+                        if (level == 100) "⚠ ${acc.name} 額度已用完" else "💳 ${acc.name} 額度已用 ${(u.ratio * 100).toInt()}%",
+                        "已用 ${formatMoney(u.used)} / ${formatMoney(u.limit)}，" +
+                            if (u.available >= 0) "剩 ${formatMoney(u.available)}" else "超額 ${formatMoney(-u.available)}",
+                        openApp(context),
+                    )
+                    settings.markReminderSent(key)
+                    sent++
+                }
+
             return sent
         }
 

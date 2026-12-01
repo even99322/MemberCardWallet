@@ -1,5 +1,6 @@
 package com.even.membercards.ui
 
+import androidx.compose.foundation.layout.height
 import com.even.membercards.data.formatMoney
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -137,6 +138,37 @@ fun LedgerAccountsTab(ledger: LedgerRepository) {
                         }
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Hud.TextFaint)
                     }
+                    // 信用額度
+                    ledger.creditUsage(a)?.let { u ->
+                        val color = when {
+                            u.ratio >= 1.0 -> Hud.Danger
+                            u.ratio >= 0.8 -> Hud.Warn
+                            else -> Hud.Cyan
+                        }
+                        Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 6.dp)) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Hud.Surface2),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth(u.ratio.toFloat().coerceIn(0.01f, 1f))
+                                        .height(8.dp)
+                                        .background(color),
+                                )
+                            }
+                            Text(
+                                "額度 ${formatMoney(u.limit)} · 已用 ${formatMoney(u.used)}（${(u.ratio * 100).toInt()}%）· " +
+                                    if (u.available >= 0) "可用 ${formatMoney(u.available)}" else "超額 ${formatMoney(-u.available)}",
+                                color = if (u.ratio >= 0.8) color else Hud.TextDim,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(top = 3.dp),
+                            )
+                        }
+                    }
                     // 信用卡帳單週期
                     ledger.cardCycle(a)?.let { c ->
                         val fmt = java.time.format.DateTimeFormatter.ofPattern("M/d")
@@ -235,6 +267,9 @@ private fun AccountEditDialog(ledger: LedgerRepository, account: Account?, onDis
     }
     var confirmDelete by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(account?.closingDay?.takeIf { it > 0 }?.toString() ?: "") }
+    var limit by remember {
+        mutableStateOf(account?.creditLimit?.takeIf { it > 0 }?.let { if (it == Math.floor(it)) it.toLong().toString() else it.toString() } ?: "")
+    }
     var due by remember { mutableStateOf(account?.dueDay?.takeIf { it > 0 }?.toString() ?: "") }
 
     AlertDialog(
@@ -285,6 +320,16 @@ private fun AccountEditDialog(ledger: LedgerRepository, account: Account?, onDis
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (type == "credit") {
+                    OutlinedTextField(
+                        value = limit,
+                        onValueChange = { v -> limit = v.filter { it.isDigit() || it == '.' } },
+                        label = { Text("信用額度") },
+                        placeholder = { Text("例：50000") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = hudFieldColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = closing,
@@ -322,6 +367,7 @@ private fun AccountEditDialog(ledger: LedgerRepository, account: Account?, onDis
                     initial = initial.toDoubleOrNull() ?: 0.0,
                     closingDay = if (type == "credit") closing.toIntOrNull()?.coerceIn(0, 31) ?: 0 else 0,
                     dueDay = if (type == "credit") due.toIntOrNull()?.coerceIn(0, 31) ?: 0 else 0,
+                    creditLimit = if (type == "credit") limit.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0 else 0.0,
                 )
                 ledger.upsertAccount(a)
                 onDismiss()
